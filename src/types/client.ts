@@ -156,3 +156,27 @@ export interface AiAssistantResponse {
   suggestions?: string[];
   error?: string;
 }
+
+export interface Feedback {
+  id: string;
+  name: string;
+  email: string;
+  rating: number; // 1 to 5
+  message: string;
+  userId?: string | null;
+  createdAt: string;
+}
+
+export interface FeedbackStats {
+  total: number;
+  averageRating: number;
+  fiveStarCount: number;
+  distribution: {
+    1: number;
+    2: number;
+    3: number;
+    4: number;
+    5: number;
+  };
+  recent: Feedback[];
+}

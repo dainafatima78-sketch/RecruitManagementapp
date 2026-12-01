@@ -11,12 +11,22 @@ import interviewRoutes from './src/server/routes/interviewRoutes';
 import dashboardRoutes from './src/server/routes/dashboardRoutes';
 import aiAssistantRoutes from './src/server/routes/aiAssistantRoutes';
 import teamRoutes from './src/server/routes/teamRoutes';
+import feedbackRoutes from './src/server/routes/feedbackRoutes';
 import { initializePostgresDatabase } from './src/server/postgres';
 
 dotenv.config();
 
 const app = express();
 const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
+
+function resolveListenHost(): string {
+  const raw = (process.env.HOST || '').trim();
+  if (!raw || ['host', 'your_host', 'your-host', '<host>', 'placeholder'].includes(raw.toLowerCase())) {
+    return '0.0.0.0';
+  }
+  return raw;
+}
+const HOST = resolveListenHost();
 const isProduction = process.env.NODE_ENV === 'production';
 
 // Dynamic CORS configuration supporting Vercel previews & production domain
@@ -29,16 +39,10 @@ const allowedOrigins = [
 
 app.use(cors({
   origin: (origin, callback) => {
-    // Allow requests with no origin (like mobile apps, curl, server-to-server)
-    if (!origin) return callback(null, true);
-    if (
-      allowedOrigins.includes(origin) ||
-      origin.endsWith('.vercel.app') ||
-      origin.includes('localhost')
-    ) {
+    if (!origin || allowedOrigins.includes(origin)) {
       return callback(null, true);
     }
-    return callback(null, true); // Permissive for API consumers while supporting credentials
+    return callback(new Error('Origin not allowed by CORS'));
   },
   credentials: true
 }));
@@ -65,6 +69,8 @@ app.use('/api/interview', interviewRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/ai', aiAssistantRoutes);
 app.use('/api/team', teamRoutes);
+app.use('/api/feedback', feedbackRoutes);
+app.use('/api/feedbacks', feedbackRoutes);
 
 // Health check endpoint
 app.get('/api/health', (_req, res) => {
@@ -111,8 +117,8 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`RecruitAI server is running on http://0.0.0.0:${PORT}`);
+  app.listen(PORT, HOST, () => {
+    console.log(`RecruitAI server is running on http://${HOST}:${PORT}`);
   });
 }
 

@@ -1,7 +1,7 @@
 import { Pool } from 'pg';
 import crypto from 'crypto';
 import dotenv from 'dotenv';
-import type { SessionRecord, UserRecord } from './types.js';
+import type { SessionRecord, UserRecord, FeedbackRecord, FeedbackStatsRecord } from './types.js';
 import { hashPassword } from './storage.js';
 dotenv.config();
 
@@ -10,22 +10,145 @@ let pool: Pool | null = null;
 export const AUTH_DATABASE_CONFIGURATION_ERROR =
   'Authentication database is not configured. Configure DATABASE_URL or POSTGRES_URL in the backend environment.';
 
+let lastValidationDiagnostic: string | null = null;
+
+/**
+ * Mask passwords and credentials in connection string for safe diagnostic logging
+ */
+export function maskPostgresConnectionString(rawUrl?: string): string {
+  if (!rawUrl) return '';
+  return rawUrl.replace(/:\/\/([^:]+):([^@]+)@/g, '://$1:***@');
+}
+
+/**
+ * Validates and normalizes PostgreSQL connection string.
+ * Intercepts placeholder hosts (e.g. 'HOST', 'YOUR_HOST') to prevent 'getaddrinfo ENOTFOUND HOST' DNS errors.
+ */
+export function validateAndNormalizePostgresConnectionString(raw?: string): {
+  valid: boolean;
+  normalized?: string;
+  hostname?: string;
+  error?: string;
+} {
+  if (!raw || typeof raw !== 'string' || !raw.trim()) {
+    return { valid: false, error: 'Database connection string is empty.' };
+  }
+
+  let trimmed = raw.trim();
+
+  // Normalize single-slash or typo schemes e.g. postgresql:/ or postgres:/
+  if (trimmed.startsWith('postgresql:/') && !trimmed.startsWith('postgresql://')) {
+    trimmed = trimmed.replace('postgresql:/', 'postgresql://');
+  } else if (trimmed.startsWith('postgres:/') && !trimmed.startsWith('postgres://')) {
+    trimmed = trimmed.replace('postgres:/', 'postgres://');
+  }
+
+  // Known template placeholders that cause 'getaddrinfo ENOTFOUND HOST'
+  const PLACEHOLDER_HOSTNAMES = new Set([
+    'host',
+    'your_host',
+    'your-host',
+    '<host>',
+    '[your_host]',
+    'your_postgres_host',
+    'your_postgres_host_here',
+    'my_host',
+    'placeholder',
+    'hostname',
+    'database_host',
+    'example.com'
+  ]);
+
+  try {
+    const parsed = new URL(trimmed);
+    const hostname = parsed.hostname.toLowerCase();
+
+    // Check placeholder hostname
+    if (
+      PLACEHOLDER_HOSTNAMES.has(hostname) ||
+      hostname.startsWith('your_') ||
+      hostname.startsWith('your-') ||
+      hostname.includes('<') ||
+      hostname.includes('>')
+    ) {
+      return {
+        valid: false,
+        hostname: parsed.hostname,
+        error: `DATABASE_URL contains placeholder host "${parsed.hostname}". Please configure your actual PostgreSQL server host or IP address (e.g. 127.0.0.1 for local or your cloud database host for Vercel).`
+      };
+    }
+
+    // Check unconfigured password placeholders
+    if (
+      parsed.password &&
+      (parsed.password.includes('YOUR_POSTGRES_') ||
+        parsed.password.includes('YOUR_PASSWORD') ||
+        parsed.password.includes('<PASSWORD>'))
+    ) {
+      return {
+        valid: false,
+        hostname: parsed.hostname,
+        error: `DATABASE_URL contains placeholder password. Please replace placeholder password with your actual PostgreSQL database password.`
+      };
+    }
+
+    return {
+      valid: true,
+      normalized: trimmed,
+      hostname: parsed.hostname
+    };
+  } catch (err: any) {
+    return {
+      valid: false,
+      error: `Invalid PostgreSQL connection string format: ${err.message}`
+    };
+  }
+}
+
 export function isPostgresRequired(): boolean {
   return Boolean(process.env.VERCEL) || process.env.NODE_ENV === 'production';
 }
 
 export function getPostgresPool(): Pool | null {
-  const connectionString = process.env.DATABASE_URL || process.env.POSTGRES_URL;
-  if (!connectionString || connectionString.trim() === '' || connectionString.includes('YOUR_POSTGRES_')) {
+  const rawConnectionString = process.env.DATABASE_URL || process.env.POSTGRES_URL;
+  if (!rawConnectionString || rawConnectionString.trim() === '') {
     return null;
   }
 
+  const validation = validateAndNormalizePostgresConnectionString(rawConnectionString);
+  if (!validation.valid || !validation.normalized) {
+    if (validation.error && validation.error !== lastValidationDiagnostic) {
+      lastValidationDiagnostic = validation.error;
+      console.warn(`[PostgreSQL Diagnostic] ${validation.error}`);
+    }
+    return null;
+  }
+
+  const connectionString = validation.normalized;
+  const hostname = validation.hostname || '';
+
   if (!pool) {
+    // SSL requirement: Enable SSL for remote/cloud hosts (e.g. Neon, Supabase, Render, AWS RDS)
+    // Localhost / 127.0.0.1 do not use SSL
+    const isLocalhost =
+      hostname === 'localhost' ||
+      hostname === '127.0.0.1' ||
+      hostname === '::1' ||
+      hostname === '0.0.0.0';
+
+    const requiresSsl =
+      !isLocalhost &&
+      (connectionString.includes('sslmode=require') ||
+        connectionString.includes('render.com') ||
+        connectionString.includes('neon.tech') ||
+        connectionString.includes('supabase') ||
+        connectionString.includes('pooler.supabase.com') ||
+        Boolean(process.env.VERCEL) ||
+        process.env.NODE_ENV === 'production');
+
     pool = new Pool({
       connectionString,
-      ssl: connectionString.includes('sslmode=require') || connectionString.includes('render.com') || connectionString.includes('neon.tech') || connectionString.includes('supabase')
-        ? { rejectUnauthorized: false }
-        : undefined,
+      ssl: requiresSsl ? { rejectUnauthorized: false } : undefined,
       max: 10,
       idleTimeoutMillis: 30000,
       connectionTimeoutMillis: 5000
@@ -42,7 +165,10 @@ export function getPostgresPool(): Pool | null {
 function requirePostgresPool(): Pool {
   const postgresPool = getPostgresPool();
   if (!postgresPool) {
-    throw new Error(AUTH_DATABASE_CONFIGURATION_ERROR);
+    const customError = lastValidationDiagnostic
+      ? `PostgreSQL connection error: ${lastValidationDiagnostic}`
+      : AUTH_DATABASE_CONFIGURATION_ERROR;
+    throw new Error(customError);
   }
   return postgresPool;
 }
@@ -211,7 +337,7 @@ export async function initializePostgresDatabase(): Promise<boolean> {
           email VARCHAR(255) NOT NULL,
           phone VARCHAR(50),
           location VARCHAR(100),
-          current_role VARCHAR(100) NOT NULL,
+          "current_role" VARCHAR(100) NOT NULL,
           key_skills JSONB NOT NULL DEFAULT '[]'::jsonb,
           experience_years INT NOT NULL DEFAULT 0,
           education VARCHAR(255) NOT NULL,
@@ -272,6 +398,19 @@ export async function initializePostgresDatabase(): Promise<boolean> {
           timestamp TIMESTAMPTZ NOT NULL DEFAULT NOW(),
           username VARCHAR(255) NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS feedbacks (
+          id VARCHAR(64) PRIMARY KEY,
+          name VARCHAR(255) NOT NULL,
+          email VARCHAR(255) NOT NULL,
+          rating INT NOT NULL CHECK (rating >= 1 AND rating <= 5),
+          message TEXT NOT NULL,
+          user_id VARCHAR(64) REFERENCES users(id) ON DELETE SET NULL,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_feedbacks_created_at ON feedbacks(created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_feedbacks_rating ON feedbacks(rating);
       `);
 
       console.log('✓ PostgreSQL tables initialized and ready.');
@@ -283,5 +422,218 @@ export async function initializePostgresDatabase(): Promise<boolean> {
     console.warn('PostgreSQL connection/init note:', (err as any).message);
     return false;
   }
+}
+
+/**
+ * Check if a duplicate review was submitted from the same email recently (within 15 minutes) or identical message
+ */
+export async function checkDuplicatePostgresFeedback(email: string, message: string): Promise<boolean> {
+  const pool = requirePostgresPool();
+  const normalizedEmail = email.trim().toLowerCase();
+  const normalizedMessage = message.trim();
+
+  const result = await pool.query<{ count: string }>(
+    `SELECT COUNT(*)::text as count FROM feedbacks
+     WHERE lower(email) = $1
+       AND (lower(message) = lower($2) OR created_at > NOW() - INTERVAL '10 minutes')`,
+    [normalizedEmail, normalizedMessage]
+  );
+  const count = parseInt(result.rows[0]?.count || '0', 10);
+  return count > 0;
+}
+
+/**
+ * Create a new feedback record in PostgreSQL
+ */
+export async function createPostgresFeedback(params: {
+  name: string;
+  email: string;
+  rating: number;
+  message: string;
+  userId?: string | null;
+}): Promise<FeedbackRecord> {
+  const pool = requirePostgresPool();
+  const id = `fb-${crypto.randomUUID()}`;
+  const result = await pool.query<{
+    id: string;
+    name: string;
+    email: string;
+    rating: number;
+    message: string;
+    user_id: string | null;
+    created_at: Date | string;
+  }>(
+    `INSERT INTO feedbacks (id, name, email, rating, message, user_id, created_at)
+     VALUES ($1, $2, $3, $4, $5, $6, NOW())
+     RETURNING id, name, email, rating, message, user_id, created_at`,
+    [id, params.name.trim(), params.email.trim().toLowerCase(), params.rating, params.message.trim(), params.userId || null]
+  );
+
+  const row = result.rows[0];
+  return {
+    id: row.id,
+    name: row.name,
+    email: row.email,
+    rating: row.rating,
+    message: row.message,
+    userId: row.user_id,
+    createdAt: new Date(row.created_at).toISOString()
+  };
+}
+
+/**
+ * List feedbacks with search, rating filter, and sorting
+ */
+export async function getPostgresFeedbacks(options: {
+  search?: string;
+  rating?: number;
+  sort?: 'newest' | 'oldest';
+  limit?: number;
+  offset?: number;
+} = {}): Promise<{ feedbacks: FeedbackRecord[]; total: number }> {
+  const pool = requirePostgresPool();
+  const conditions: string[] = [];
+  const params: any[] = [];
+
+  if (options.search && options.search.trim()) {
+    params.push(`%${options.search.trim().toLowerCase()}%`);
+    conditions.push(`(lower(name) LIKE $${params.length} OR lower(message) LIKE $${params.length} OR lower(email) LIKE $${params.length})`);
+  }
+
+  if (options.rating && options.rating >= 1 && options.rating <= 5) {
+    params.push(options.rating);
+    conditions.push(`rating = $${params.length}`);
+  }
+
+  const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+  const orderClause = options.sort === 'oldest' ? 'ORDER BY created_at ASC' : 'ORDER BY created_at DESC';
+
+  const countResult = await pool.query<{ count: string }>(
+    `SELECT COUNT(*)::text as count FROM feedbacks ${whereClause}`,
+    params
+  );
+  const total = parseInt(countResult.rows[0]?.count || '0', 10);
+
+  let paginationClause = '';
+  if (options.limit && options.limit > 0) {
+    params.push(options.limit);
+    paginationClause += ` LIMIT $${params.length}`;
+    if (options.offset && options.offset > 0) {
+      params.push(options.offset);
+      paginationClause += ` OFFSET $${params.length}`;
+    }
+  }
+
+  const query = `
+    SELECT id, name, email, rating, message, user_id, created_at
+    FROM feedbacks
+    ${whereClause}
+    ${orderClause}
+    ${paginationClause}
+  `;
+
+  const result = await pool.query<{
+    id: string;
+    name: string;
+    email: string;
+    rating: number;
+    message: string;
+    user_id: string | null;
+    created_at: Date | string;
+  }>(query, params);
+
+  const feedbacks: FeedbackRecord[] = result.rows.map(row => ({
+    id: row.id,
+    name: row.name,
+    email: row.email,
+    rating: row.rating,
+    message: row.message,
+    userId: row.user_id,
+    createdAt: new Date(row.created_at).toISOString()
+  }));
+
+  return { feedbacks, total };
+}
+
+/**
+ * Get feedback statistics (total, average rating, 5-star count, distribution, recent)
+ */
+export async function getPostgresFeedbackStats(): Promise<FeedbackStatsRecord> {
+  const pool = requirePostgresPool();
+
+  const statsResult = await pool.query<{
+    total: string;
+    avg_rating: string | null;
+    five_star_count: string;
+    rating_1: string;
+    rating_2: string;
+    rating_3: string;
+    rating_4: string;
+    rating_5: string;
+  }>(`
+    SELECT
+      COUNT(*)::text AS total,
+      ROUND(AVG(rating)::numeric, 1)::text AS avg_rating,
+      COUNT(*) FILTER (WHERE rating = 5)::text AS five_star_count,
+      COUNT(*) FILTER (WHERE rating = 1)::text AS rating_1,
+      COUNT(*) FILTER (WHERE rating = 2)::text AS rating_2,
+      COUNT(*) FILTER (WHERE rating = 3)::text AS rating_3,
+      COUNT(*) FILTER (WHERE rating = 4)::text AS rating_4,
+      COUNT(*) FILTER (WHERE rating = 5)::text AS rating_5
+    FROM feedbacks
+  `);
+
+  const row = statsResult.rows[0];
+  const total = parseInt(row?.total || '0', 10);
+  const averageRating = row?.avg_rating ? parseFloat(row.avg_rating) : 0;
+  const fiveStarCount = parseInt(row?.five_star_count || '0', 10);
+
+  const recentResult = await pool.query<{
+    id: string;
+    name: string;
+    email: string;
+    rating: number;
+    message: string;
+    user_id: string | null;
+    created_at: Date | string;
+  }>(`
+    SELECT id, name, email, rating, message, user_id, created_at
+    FROM feedbacks
+    ORDER BY created_at DESC
+    LIMIT 3
+  `);
+
+  const recent: FeedbackRecord[] = recentResult.rows.map(r => ({
+    id: r.id,
+    name: r.name,
+    email: r.email,
+    rating: r.rating,
+    message: r.message,
+    userId: r.user_id,
+    createdAt: new Date(r.created_at).toISOString()
+  }));
+
+  return {
+    total,
+    averageRating,
+    fiveStarCount,
+    distribution: {
+      1: parseInt(row?.rating_1 || '0', 10),
+      2: parseInt(row?.rating_2 || '0', 10),
+      3: parseInt(row?.rating_3 || '0', 10),
+      4: parseInt(row?.rating_4 || '0', 10),
+      5: parseInt(row?.rating_5 || '0', 10)
+    },
+    recent
+  };
+}
+
+/**
+ * Delete a feedback record from PostgreSQL
+ */
+export async function deletePostgresFeedback(id: string): Promise<boolean> {
+  const pool = requirePostgresPool();
+  const result = await pool.query('DELETE FROM feedbacks WHERE id = $1', [id]);
+  return (result.rowCount ?? 0) > 0;
 }
 

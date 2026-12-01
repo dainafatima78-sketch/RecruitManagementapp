@@ -86,8 +86,11 @@ AGENTROUTER_API_KEY="your-agentrouter-api-key"
 AGENTROUTER_BASE_URL="https://agentrouter.org"
 AGENTROUTER_MODEL="gpt-6-astra"
 
-# Optional PostgreSQL (defaults to persistent local database if omitted)
-DATABASE_URL="postgresql://user:password@localhost:5432/recruitai"
+# PostgreSQL Database Connection
+# Local Development on Windows:
+DATABASE_URL="postgresql://postgres:YOUR_POSTGRES_PASSWORD@127.0.0.1:5432/recruitai_db"
+# Cloud Production (Vercel / Supabase / Neon / Render):
+# DATABASE_URL="postgresql://postgres:PASSWORD@your-host.neon.tech:5432/recruitai_db?sslmode=require"
 ```
 
 ### 4. Run the Development Server
@@ -115,6 +118,8 @@ Vercel only for the frontend:
    DATABASE_URL="postgresql://postgres:YOUR_POSTGRES_PASSWORD_URL_ENCODED@127.0.0.1:5432/recruitai_db"
    NODE_ENV=production
    PORT=3000
+   HOST=127.0.0.1
+   FRONTEND_URL=https://recruit-management-app-sigma.vercel.app
    ```
    Replace the password placeholder with your PostgreSQL password, URL-encoding
    reserved characters in it. Keep this value in the backend environment only;

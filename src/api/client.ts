@@ -5,7 +5,9 @@ import {
   MatchAnalysis,
   InterviewQuestion,
   Activity,
-  DashboardStats
+  DashboardStats,
+  Feedback,
+  FeedbackStats
 } from '../types/client';
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
@@ -317,6 +319,60 @@ export const api = {
     }>('/api/ai/assistant', {
       method: 'POST',
       body: JSON.stringify(data)
+    });
+  },
+
+  // Feedback & Reviews Module
+  async getFeedbacks(params?: {
+    search?: string;
+    rating?: number | string;
+    sort?: 'newest' | 'oldest';
+    page?: number;
+    limit?: number;
+  }) {
+    const query = new URLSearchParams();
+    if (params?.search) query.append('search', params.search);
+    if (params?.rating && params.rating !== 'all') query.append('rating', String(params.rating));
+    if (params?.sort) query.append('sort', params.sort);
+    if (params?.page) query.append('page', String(params.page));
+    if (params?.limit) query.append('limit', String(params.limit));
+
+    const queryString = query.toString() ? `?${query.toString()}` : '';
+    return fetchJson<{
+      feedbacks: Feedback[];
+      total: number;
+      page: number;
+      limit: number;
+      totalPages: number;
+    }>(`/api/feedback${queryString}`);
+  },
+
+  async getFeedbackStats() {
+    return fetchJson<FeedbackStats>('/api/feedback/stats');
+  },
+
+  async submitFeedback(data: {
+    name: string;
+    email: string;
+    rating: number;
+    message: string;
+  }) {
+    return fetchJson<{
+      success: boolean;
+      message: string;
+      feedback: Feedback;
+    }>('/api/feedback', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  },
+
+  async deleteFeedback(id: string) {
+    return fetchJson<{
+      success: boolean;
+      message: string;
+    }>(`/api/feedback/${id}`, {
+      method: 'DELETE'
     });
   }
 };

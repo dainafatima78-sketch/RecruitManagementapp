@@ -10,6 +10,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ShieldCheck,
+  Star,
   X
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
@@ -46,6 +47,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { label: 'Jobs', path: '/jobs', icon: Briefcase },
     { label: 'Candidates', path: '/candidates', icon: Users },
     { label: 'Interview Generator', path: '/interview-generator', icon: MessageSquareText },
+    { label: 'Reviews & Feedback', path: '/feedback', icon: Star },
     { label: 'How To Use', path: '/how-to-use', icon: HelpCircle }
   ];
 

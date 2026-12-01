@@ -121,9 +121,33 @@ export interface InterviewQuestionRecord {
 export interface ActivityRecord {
   id: string;
   userId: string;
-  type: 'job_created' | 'job_updated' | 'resume_uploaded' | 'candidate_shortlisted' | 'matching_analyzed' | 'interviews_generated';
+  type: 'job_created' | 'job_updated' | 'resume_uploaded' | 'candidate_shortlisted' | 'matching_analyzed' | 'interviews_generated' | 'feedback_submitted';
   title: string;
   description: string;
   timestamp: string;
   user: string;
+}
+
+export interface FeedbackRecord {
+  id: string;
+  name: string;
+  email: string;
+  rating: number; // 1 to 5
+  message: string;
+  userId?: string | null;
+  createdAt: string;
+}
+
+export interface FeedbackStatsRecord {
+  total: number;
+  averageRating: number;
+  fiveStarCount: number;
+  distribution: {
+    1: number;
+    2: number;
+    3: number;
+    4: number;
+    5: number;
+  };
+  recent: FeedbackRecord[];
 }

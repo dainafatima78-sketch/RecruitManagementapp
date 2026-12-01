@@ -12,6 +12,7 @@ import { JobsPage } from './pages/JobsPage';
 import { CandidatesPage } from './pages/CandidatesPage';
 import { InterviewGeneratorPage } from './pages/InterviewGeneratorPage';
 import { HowToUsePage } from './pages/HowToUsePage';
+import { FeedbackPage } from './pages/FeedbackPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 
 const queryClient = new QueryClient({
@@ -48,6 +49,7 @@ export default function App() {
                 <Route path="jobs" element={<JobsPage />} />
                 <Route path="candidates" element={<CandidatesPage />} />
                 <Route path="interview-generator" element={<InterviewGeneratorPage />} />
+                <Route path="feedback" element={<FeedbackPage />} />
                 <Route path="how-to-use" element={<HowToUsePage />} />
               </Route>
 

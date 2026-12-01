@@ -9,6 +9,7 @@ import interviewRoutes from '../src/server/routes/interviewRoutes.js';
 import dashboardRoutes from '../src/server/routes/dashboardRoutes.js';
 import aiAssistantRoutes from '../src/server/routes/aiAssistantRoutes.js';
 import teamRoutes from '../src/server/routes/teamRoutes.js';
+import feedbackRoutes from '../src/server/routes/feedbackRoutes.js';
 import { initializePostgresDatabase } from '../src/server/postgres.js';
 
 const app = express();
@@ -48,6 +49,8 @@ app.use('/api/interview', interviewRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/ai', aiAssistantRoutes);
 app.use('/api/team', teamRoutes);
+app.use('/api/feedback', feedbackRoutes);
+app.use('/api/feedbacks', feedbackRoutes);
 
 app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok', server: 'vercel-serverless', time: new Date().toISOString() });

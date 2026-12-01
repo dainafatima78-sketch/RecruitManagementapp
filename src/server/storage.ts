@@ -8,7 +8,9 @@ import {
   CandidateRecord,
   MatchAnalysisRecord,
   InterviewQuestionRecord,
-  ActivityRecord
+  ActivityRecord,
+  FeedbackRecord,
+  FeedbackStatsRecord
 } from './types.js';
 
 interface DatabaseData {
@@ -19,6 +21,7 @@ interface DatabaseData {
   matches: MatchAnalysisRecord[];
   interviews: InterviewQuestionRecord[];
   activities: ActivityRecord[];
+  feedbacks?: FeedbackRecord[];
 }
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -44,7 +47,8 @@ class StorageManager {
     candidates: [],
     matches: [],
     interviews: [],
-    activities: []
+    activities: [],
+    feedbacks: []
   };
 
   constructor() {
@@ -341,6 +345,108 @@ class StorageManager {
       resumesProcessed,
       averageMatchScore,
       distribution
+    };
+  }
+
+  // Feedback & Reviews
+  getFeedbacks(options: { search?: string; rating?: number; sort?: 'newest' | 'oldest' } = {}): FeedbackRecord[] {
+    let list = [...(this.data.feedbacks || [])];
+
+    if (options.search && options.search.trim()) {
+      const q = options.search.toLowerCase().trim();
+      list = list.filter(f =>
+        f.name.toLowerCase().includes(q) ||
+        f.message.toLowerCase().includes(q) ||
+        f.email.toLowerCase().includes(q)
+      );
+    }
+
+    if (options.rating && options.rating >= 1 && options.rating <= 5) {
+      list = list.filter(f => f.rating === options.rating);
+    }
+
+    if (options.sort === 'oldest') {
+      list.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+    } else {
+      list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    }
+
+    return list;
+  }
+
+  checkDuplicateFeedback(email: string, message: string): boolean {
+    const list = this.data.feedbacks || [];
+    const normalizedEmail = email.trim().toLowerCase();
+    const normalizedMessage = message.trim().toLowerCase();
+    const tenMinutesAgo = Date.now() - 10 * 60 * 1000;
+
+    return list.some(f => {
+      const isSameEmail = f.email.toLowerCase() === normalizedEmail;
+      const isSameMsg = f.message.toLowerCase() === normalizedMessage;
+      const isRecent = new Date(f.createdAt).getTime() > tenMinutesAgo;
+      return isSameEmail && (isSameMsg || isRecent);
+    });
+  }
+
+  createFeedback(params: {
+    name: string;
+    email: string;
+    rating: number;
+    message: string;
+    userId?: string | null;
+  }): FeedbackRecord {
+    if (!this.data.feedbacks) {
+      this.data.feedbacks = [];
+    }
+
+    const newFeedback: FeedbackRecord = {
+      id: `fb-${crypto.randomUUID()}`,
+      name: params.name.trim(),
+      email: params.email.trim().toLowerCase(),
+      rating: params.rating,
+      message: params.message.trim(),
+      userId: params.userId || null,
+      createdAt: new Date().toISOString()
+    };
+
+    this.data.feedbacks.unshift(newFeedback);
+    this.save();
+    return newFeedback;
+  }
+
+  deleteFeedback(id: string): boolean {
+    if (!this.data.feedbacks) return false;
+    const initialLen = this.data.feedbacks.length;
+    this.data.feedbacks = this.data.feedbacks.filter(f => f.id !== id);
+    if (this.data.feedbacks.length !== initialLen) {
+      this.save();
+      return true;
+    }
+    return false;
+  }
+
+  getFeedbackStats(): FeedbackStatsRecord {
+    const list = this.data.feedbacks || [];
+    const total = list.length;
+    const averageRating = total > 0 ? Number((list.reduce((acc, f) => acc + f.rating, 0) / total).toFixed(1)) : 0;
+    const fiveStarCount = list.filter(f => f.rating === 5).length;
+
+    const distribution: FeedbackStatsRecord['distribution'] = {
+      1: list.filter(f => f.rating === 1).length,
+      2: list.filter(f => f.rating === 2).length,
+      3: list.filter(f => f.rating === 3).length,
+      4: list.filter(f => f.rating === 4).length,
+      5: fiveStarCount
+    };
+
+    const recent = list.slice(0, 3);
+
+    return {
+      total,
+      averageRating,
+      fiveStarCount,
+      distribution,
+      recent
     };
   }
 }
